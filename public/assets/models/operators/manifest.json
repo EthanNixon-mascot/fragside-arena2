@@ -1,0 +1,110 @@
+{
+  "version": 2,
+  "notes": "Realistic military operator roster. Drop any humanoid .glb into public/assets/models/operators/ and add an entry below. Models are auto-scaled to ~1.82m and share Mixamo tactical animations automatically.",
+  "operators": [
+    {
+      "id": "seal_specter",
+      "name": "SPECTER",
+      "unit": "SEAL Team 6 — Tactical Armor",
+      "faction": "SEAL",
+      "slot": 1,
+      "bio": "Tier-1 pointman in full ballistic helmet, visor, plate carrier, and desaturated olive woodland BDUs.",
+      "glbUrl": "./assets/models/operators/soldier_tac.glb",
+      "targetHeight": 1.82,
+      "rotationY": 0,
+      "tint": "#c5ccb8",
+      "accent": "#5f6e4e"
+    },
+    {
+      "id": "seal_boomer",
+      "name": "BOOMER",
+      "unit": "SEAL Recon — Desert Tan",
+      "faction": "SEAL",
+      "slot": 2,
+      "bio": "Arid-theatre reconnaissance operator fitted in weathered sand-tan tactical gear for Crossroads sightlines.",
+      "glbUrl": "./assets/models/operators/soldier_tac.glb",
+      "targetHeight": 1.82,
+      "rotationY": 0,
+      "tint": "#d9c9ac",
+      "accent": "#9c8867"
+    },
+    {
+      "id": "seal_jester",
+      "name": "JESTER",
+      "unit": "DEVGRU — Woodland Combat",
+      "faction": "SEAL",
+      "slot": 3,
+      "bio": "Light-rig rifleman in classic olive fatigues and ballistic vest built for fast counter-strafe peeks.",
+      "glbUrl": "./assets/models/operators/soldier_bamen.glb",
+      "targetHeight": 1.82,
+      "rotationY": 0,
+      "tint": "#b5beaa",
+      "accent": "#49545e"
+    },
+    {
+      "id": "seal_wardog",
+      "name": "WARDOG",
+      "unit": "Naval SpecOps — Urban Slate",
+      "faction": "SEAL",
+      "slot": 4,
+      "bio": "Night-raid heavy operator in dark slate ballistic armor and low-glare matte gear.",
+      "glbUrl": "./assets/models/operators/soldier_tac.glb",
+      "targetHeight": 1.82,
+      "rotationY": 0,
+      "tint": "#9fa8b0",
+      "accent": "#3e4d47"
+    },
+    {
+      "id": "opfor_kestrel",
+      "name": "KESTREL",
+      "unit": "Crossroads Militia — Olive",
+      "faction": "OPFOR",
+      "slot": 1,
+      "bio": "Veteran irregular combatant in weathered olive field uniform and combat load-bearing rig.",
+      "glbUrl": "./assets/models/operators/soldier_bamen.glb",
+      "targetHeight": 1.82,
+      "rotationY": 0,
+      "tint": "#c2b59c",
+      "accent": "#6b5f49"
+    },
+    {
+      "id": "opfor_iron",
+      "name": "IRONCLAD",
+      "unit": "Mercenary Heavy — Charcoal",
+      "faction": "OPFOR",
+      "slot": 2,
+      "bio": "Contract breacher outfitted in dark charcoal armor plates and full ballistic helmet.",
+      "glbUrl": "./assets/models/operators/soldier_tac.glb",
+      "targetHeight": 1.82,
+      "rotationY": 0,
+      "tint": "#8c8782",
+      "accent": "#4a4642"
+    },
+    {
+      "id": "opfor_dune",
+      "name": "DUNE",
+      "unit": "Desert Syndicate — Khaki",
+      "faction": "OPFOR",
+      "slot": 3,
+      "bio": "Dust-weathered marksman specializing in long courtyard rifle duels.",
+      "glbUrl": "./assets/models/operators/soldier_bamen.glb",
+      "targetHeight": 1.82,
+      "rotationY": 0,
+      "tint": "#d1ba96",
+      "accent": "#7a6345"
+    },
+    {
+      "id": "opfor_vulture",
+      "name": "VULTURE",
+      "unit": "Black Ops Contractor",
+      "faction": "OPFOR",
+      "slot": 4,
+      "bio": "High-threat private military operative in darkened tactical rig and helmet.",
+      "glbUrl": "./assets/models/operators/soldier_bamen.glb",
+      "targetHeight": 1.82,
+      "rotationY": 0,
+      "tint": "#8d8682",
+      "accent": "#52433f"
+    }
+  ]
+}

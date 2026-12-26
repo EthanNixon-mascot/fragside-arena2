@@ -1,0 +1,21 @@
+{
+  "name": "fragside-arena2",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Fragside Arena 2 — Realistic 1v1 tactical arena shooter (CS:S/CS:GO gunplay, SOCOM 2 aesthetic)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "fetch-assets": "python3 scripts/fetch-assets.py"
+  },
+  "dependencies": {
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.172.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  }
+}
