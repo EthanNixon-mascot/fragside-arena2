@@ -66,7 +66,7 @@ export class OperatorRig {
   async load(assets: AssetManager, weaponGlbUrl?: string): Promise<void> {
     const { scene, animations } = await assets.cloneSkinnedGLTF(this.entry.glbUrl, {
       tint: this.entry.tint,
-      roughnessFloor: 0.65,
+      roughnessFloor: 0.58,
     });
 
     // Clear previous container contents
@@ -80,6 +80,28 @@ export class OperatorRig {
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         if (mats.some((m) => m && m.name && m.name.toLowerCase().includes('headphone'))) {
           detachedAccessories.push(obj);
+        } else {
+          // CS2-style "Boost Player Contrast": subtle cool-sky silhouette Fresnel rim + gentle dark-shadow lift
+          // Keeps 100% realistic military grit while making heads & shoulders pop cleanly at 15-35m!
+          const rimColor = this.entry.faction === 'OPFOR' ? 'vec3(0.36, 0.31, 0.25)' : 'vec3(0.24, 0.30, 0.35)';
+          mats.forEach((m) => {
+            if (m instanceof THREE.MeshStandardMaterial) {
+              m.emissive.setHex(this.entry.faction === 'OPFOR' ? 0x1c1712 : 0x11171b);
+              m.emissiveIntensity = 0.42;
+              m.onBeforeCompile = (shader) => {
+                shader.fragmentShader = shader.fragmentShader.replace(
+                  '#include <dithering_fragment>',
+                  `
+                  float agyRim = pow(1.0 - clamp(abs(dot(normalize(vNormal), normalize(vViewPosition))), 0.0, 1.0), 2.1);
+                  gl_FragColor.rgb += ${rimColor} * agyRim;
+                  #include <dithering_fragment>
+                  `,
+                );
+              };
+              m.customProgramCacheKey = () => `operator_contrast_${this.entry.faction}`;
+              m.needsUpdate = true;
+            }
+          });
         }
       }
     });

@@ -66,6 +66,9 @@ export class DuelBot {
   currentOperator: OperatorEntry | null = null;
 
   private targetPos = new THREE.Vector3(0, 0, -12);
+  private pathQueue: THREE.Vector3[] = [];
+  private waypoints: THREE.Vector3[] = [];
+  private wpAdj: number[][] = [];
   private activeNode: CoverNode | null = null;
   private state: 'advance' | 'cover' | 'peek' | 'strafe' = 'advance';
   private stateTimer = 0;
@@ -74,7 +77,6 @@ export class DuelBot {
   private burstRemaining = 0;
   private crouching = false;
   private strafeDir = 1;
-  private wallSteerDir = 1;
   private stuckTimer = 0;
   private readonly moveVel = new THREE.Vector3();
   private readonly raycaster = new THREE.Raycaster();
@@ -84,6 +86,121 @@ export class DuelBot {
     private readonly assets: AssetManager,
     private readonly collisionWorld: CollisionWorld,
   ) {}
+
+  setWaypoints(waypoints: THREE.Vector3[]): void {
+    this.waypoints = waypoints.map((w) => w.clone());
+    const n = this.waypoints.length;
+    this.wpAdj = Array.from({ length: n }, () => []);
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const d = this.waypoints[i].distanceTo(this.waypoints[j]);
+        if (d <= 8.2 && this.isSegmentWalkable(this.waypoints[i], this.waypoints[j])) {
+          this.wpAdj[i].push(j);
+          this.wpAdj[j].push(i);
+        }
+      }
+    }
+  }
+
+  private isSegmentWalkable(a: THREE.Vector3, b: THREE.Vector3): boolean {
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.05) return true;
+    const dir = new THREE.Vector3(dx / len, 0, dz / len);
+    const perpX = -dir.z * 0.34;
+    const perpZ = dir.x * 0.34;
+
+    // Check center + left/right shoulder clearance at waist height (0.78m)
+    for (const side of [-1, 0, 1]) {
+      const origin = new THREE.Vector3(a.x + perpX * side, 0.78, a.z + perpZ * side);
+      if (this.collisionWorld.raycastSolid(origin, dir, len)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private setDestination(dest: THREE.Vector3): void {
+    this.targetPos.copy(dest);
+    this.pathQueue = [];
+
+    // Direct unobstructed line? Walk straight!
+    if (this.isSegmentWalkable(this.position, dest)) {
+      this.pathQueue.push(dest.clone());
+      return;
+    }
+
+    if (this.waypoints.length === 0) {
+      this.pathQueue.push(dest.clone());
+      return;
+    }
+
+    // Find closest visible start & goal waypoints
+    const findBestWp = (pt: THREE.Vector3): number => {
+      let bestVisible = -1;
+      let bestVisDist = Infinity;
+      let bestAny = 0;
+      let bestAnyDist = Infinity;
+      for (let i = 0; i < this.waypoints.length; i++) {
+        const d = pt.distanceTo(this.waypoints[i]);
+        if (d < bestAnyDist) {
+          bestAnyDist = d;
+          bestAny = i;
+        }
+        if (d < bestVisDist && this.isSegmentWalkable(pt, this.waypoints[i])) {
+          bestVisDist = d;
+          bestVisible = i;
+        }
+      }
+      return bestVisible >= 0 ? bestVisible : bestAny;
+    };
+
+    const startIdx = findBestWp(this.position);
+    const goalIdx = findBestWp(dest);
+
+    // Dijkstra / shortest-distance path over verified walkable edges
+    const n = this.waypoints.length;
+    const dist = new Float64Array(n).fill(Infinity);
+    const prev = new Int32Array(n).fill(-1);
+    const visited = new Uint8Array(n);
+    dist[startIdx] = 0;
+
+    for (let step = 0; step < n; step++) {
+      let u = -1;
+      let bestD = Infinity;
+      for (let i = 0; i < n; i++) {
+        if (!visited[i] && dist[i] < bestD) {
+          bestD = dist[i];
+          u = i;
+        }
+      }
+      if (u === -1 || u === goalIdx) break;
+      visited[u] = 1;
+      for (const v of this.wpAdj[u]) {
+        const nd = dist[u] + this.waypoints[u].distanceTo(this.waypoints[v]);
+        if (nd < dist[v]) {
+          dist[v] = nd;
+          prev[v] = u;
+        }
+      }
+    }
+
+    if (prev[goalIdx] !== -1 || startIdx === goalIdx) {
+      const chain: THREE.Vector3[] = [];
+      let cur = goalIdx;
+      while (cur !== -1) {
+        chain.push(this.waypoints[cur].clone());
+        if (cur === startIdx) break;
+        cur = prev[cur];
+      }
+      chain.reverse();
+      chain.push(dest.clone());
+      this.pathQueue = chain;
+    } else {
+      this.pathQueue.push(dest.clone());
+    }
+  }
 
   async setOperator(entry: OperatorEntry): Promise<void> {
     this.currentOperator = entry;
@@ -122,15 +239,17 @@ export class DuelBot {
     this.burstRemaining = 0;
     this.stuckTimer = 0;
     this.strafeDir = Math.random() < 0.5 ? -1 : 1;
-    this.wallSteerDir = this.strafeDir;
 
-    this.activeNode = coverNodes[Math.floor(Math.random() * coverNodes.length)] ?? null;
+    // Pick a tactical mid/flank cover node so the bot aggressively leaves spawn every round!
+    const forwardNodes = coverNodes.filter((n) => n.position.z > -13.5);
+    const pool = forwardNodes.length > 0 ? forwardNodes : coverNodes;
+    this.activeNode = pool[Math.floor(Math.random() * pool.length)] ?? null;
     this.state = 'advance';
-    this.stateTimer = 1.6 + Math.random() * 1.4;
+    this.stateTimer = 1.4 + Math.random() * 1.2;
     if (this.activeNode) {
-      this.targetPos.copy(this.activeNode.position);
+      this.setDestination(this.activeNode.position);
     } else {
-      this.targetPos.set((Math.random() - 0.5) * 8, 0, -6);
+      this.setDestination(new THREE.Vector3((Math.random() - 0.5) * 8, 0, -6));
     }
 
     if (this.rig) {
@@ -153,7 +272,7 @@ export class DuelBot {
     if (this.state === 'peek' && Math.random() < 0.45) {
       this.state = 'cover';
       this.stateTimer = 0.55 + Math.random() * 0.45;
-      if (this.activeNode) this.targetPos.copy(this.activeNode.position);
+      if (this.activeNode) this.setDestination(this.activeNode.position);
     } else {
       this.strafeDir *= -1;
     }
@@ -269,64 +388,77 @@ export class DuelBot {
 
     let moving = false;
     if (!isStoppingToShoot) {
-      const toTarget = new THREE.Vector3().subVectors(this.targetPos, this.position);
-      toTarget.y = 0;
-      const dist = toTarget.length();
-      if (dist > 0.35) {
-        toTarget.normalize();
-        const speed = cfg.moveSpeed * (this.crouching ? 0.45 : 1.0);
-
-        // If obstructed by a bunker (e.g. spawn blast wall), blend lateral sidestep so bot paths cleanly around cover
-        if (this.stuckTimer > 0) {
-          this.stuckTimer = Math.max(0, this.stuckTimer - dt);
-          const sideX = -toTarget.z * this.wallSteerDir;
-          const sideZ = toTarget.x * this.wallSteerDir;
-          toTarget.x = toTarget.x * 0.35 + sideX * 0.94;
-          toTarget.z = toTarget.z * 0.35 + sideZ * 0.94;
-          toTarget.normalize();
+      // Pop reached intermediate waypoints
+      while (this.pathQueue.length > 0) {
+        const wp = this.pathQueue[0];
+        if (Math.hypot(wp.x - this.position.x, wp.z - this.position.z) <= 0.45) {
+          this.pathQueue.shift();
+        } else {
+          break;
         }
+      }
 
-        this.moveVel.set(toTarget.x * speed, 0, toTarget.z * speed);
-        const startX = this.position.x;
-        const startZ = this.position.z;
-        const res = this.collisionWorld.movePlayer(
-          this.position,
-          this.moveVel,
-          dt,
-          0.34,
-          this.crouching ? 1.32 : 1.8,
-          0.46,
-        );
-        this.position.x = Math.max(arenaBounds.minX + 0.6, Math.min(arenaBounds.maxX - 0.6, this.position.x));
-        this.position.z = Math.max(arenaBounds.minZ + 0.6, Math.min(arenaBounds.maxZ - 0.6, this.position.z));
+      const nextGoal = this.pathQueue[0];
+      if (nextGoal) {
+        const toTarget = new THREE.Vector3().subVectors(nextGoal, this.position);
+        toTarget.y = 0;
+        const dist = toTarget.length();
+        if (dist > 0.08) {
+          toTarget.divideScalar(dist);
+          const speed = cfg.moveSpeed * (this.crouching ? 0.45 : 1.0);
+          this.moveVel.set(toTarget.x * speed, 0, toTarget.z * speed);
+          const startX = this.position.x;
+          const startZ = this.position.z;
+          this.collisionWorld.movePlayer(
+            this.position,
+            this.moveVel,
+            dt,
+            0.34,
+            this.crouching ? 1.32 : 1.8,
+            0.46,
+          );
+          this.position.x = Math.max(arenaBounds.minX + 0.6, Math.min(arenaBounds.maxX - 0.6, this.position.x));
+          this.position.z = Math.max(arenaBounds.minZ + 0.6, Math.min(arenaBounds.maxZ - 0.6, this.position.z));
 
-        const moved = Math.hypot(this.position.x - startX, this.position.z - startZ);
-        if (res.hitWall && moved < speed * dt * 0.45) {
-          this.stuckTimer = 0.65;
-          // Steer toward the nearer side exit around the obstacle
-          this.wallSteerDir = this.position.x >= 0 ? 1 : -1;
+          const moved = Math.hypot(this.position.x - startX, this.position.z - startZ);
+          if (moved < speed * dt * 0.25) {
+            this.stuckTimer += dt;
+            if (this.stuckTimer > 0.45) {
+              // Immediately reroute via waypoints to a fresh forward cover node
+              this.stuckTimer = 0;
+              const forwardNodes = coverNodes.filter((n) => n.position.z > -13.5);
+              const pool = forwardNodes.length > 0 ? forwardNodes : coverNodes;
+              this.activeNode = pool[Math.floor(Math.random() * pool.length)] ?? this.activeNode;
+              this.state = 'advance';
+              if (this.activeNode) this.setDestination(this.activeNode.position);
+            }
+          } else {
+            this.stuckTimer = Math.max(0, this.stuckTimer - dt * 2);
+          }
+          moving = moved > 0.002;
         }
-        moving = moved > 0.002;
       } else if (this.stateTimer <= 0) {
         if (this.state === 'advance' || this.state === 'cover') {
           this.state = 'peek';
           this.stateTimer = 1.0 + Math.random() * 1.1;
           this.crouching = this.activeNode?.crouchCover ? Math.random() < 0.35 : false;
           if (this.activeNode) {
-            this.targetPos.copy(this.activeNode.peekOffset);
+            this.setDestination(this.activeNode.peekOffset);
           }
         } else if (this.state === 'peek') {
-          if (Math.random() < 0.45) {
-            this.activeNode = coverNodes[Math.floor(Math.random() * coverNodes.length)] ?? this.activeNode;
+          if (Math.random() < 0.5) {
+            const forwardNodes = coverNodes.filter((n) => n.position.z > -13.5);
+            const pool = forwardNodes.length > 0 ? forwardNodes : coverNodes;
+            this.activeNode = pool[Math.floor(Math.random() * pool.length)] ?? this.activeNode;
             this.state = 'advance';
             this.stateTimer = 1.6 + Math.random() * 1.2;
             this.crouching = false;
-            if (this.activeNode) this.targetPos.copy(this.activeNode.position);
+            if (this.activeNode) this.setDestination(this.activeNode.position);
           } else {
             this.state = 'cover';
             this.stateTimer = 0.65 + Math.random() * 0.75;
             this.crouching = this.activeNode?.crouchCover ?? false;
-            if (this.activeNode) this.targetPos.copy(this.activeNode.position);
+            if (this.activeNode) this.setDestination(this.activeNode.position);
           }
         }
       }

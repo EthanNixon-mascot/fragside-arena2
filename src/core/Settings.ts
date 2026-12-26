@@ -74,6 +74,8 @@ export function formatBindingCode(code: string): string {
   if (code === 'Mouse2') return 'RMB';
   if (code === 'Mouse3') return 'MOUSE 4';
   if (code === 'Mouse4') return 'MOUSE 5';
+  if (code === 'WheelUp') return 'MWHEELUP';
+  if (code === 'WheelDown') return 'MWHEELDOWN';
   if (code === 'Space') return 'SPACE';
   if (code === 'ControlLeft') return 'L-CTRL';
   if (code === 'ControlRight') return 'R-CTRL';
@@ -99,6 +101,7 @@ export interface GameSettings {
   crosshairColor: string;
   crosshairGap: number;
   crosshairSize: number;
+  crosshairFollowRecoil: boolean;
   showVelocityMeter: boolean;
   showFps: boolean;
   socomGrit: boolean;
@@ -121,6 +124,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   crosshairColor: '#98f584',
   crosshairGap: 4,
   crosshairSize: 8,
+  crosshairFollowRecoil: true,
   showVelocityMeter: true,
   showFps: true,
   socomGrit: true,
