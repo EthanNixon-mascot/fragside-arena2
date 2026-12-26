@@ -46,8 +46,15 @@ echo "==> [2/3] Building & starting Docker container on port ${PORT}..."
 cd "${INSTALL_DIR}"
 PORT="${PORT}" ${DOCKER} compose up -d --build --remove-orphans
 
-echo "==> [3/3] Checking host reverse proxy for ${DOMAIN}..."
-if command -v nginx >/dev/null 2>&1 && [ -d /etc/nginx/sites-available ]; then
+echo "==> [3/3] Checking reverse proxy for ${DOMAIN}..."
+if ${DOCKER} network inspect fragside_fragside >/dev/null 2>&1; then
+  echo "    Connecting fragside-arena2 to Docker network 'fragside_fragside'..."
+  ${DOCKER} network connect fragside_fragside fragside-arena2 2>/dev/null || true
+  if ${DOCKER} ps --format '{{.Names}}' | grep -qx 'fragside-caddy'; then
+    echo "    Detected fragside-caddy! Reloading Caddy..."
+    ${DOCKER} exec fragside-caddy caddy reload --config /etc/caddy/Caddyfile 2>/dev/null || true
+  fi
+elif command -v nginx >/dev/null 2>&1 && [ -d /etc/nginx/sites-available ]; then
   NGINX_CONF="/etc/nginx/sites-available/${DOMAIN}"
   if [ ! -f "${NGINX_CONF}" ]; then
     echo "    Writing Nginx reverse proxy config to ${NGINX_CONF} -> 127.0.0.1:${PORT}..."
