@@ -1,0 +1,9 @@
+services:
+  arena2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: fragside-arena2
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8082}:80"

@@ -32,7 +32,25 @@ npm run dev      # http://localhost:5173
 npm run build    # outputs static production bundle to dist/
 ```
 
-## Deploying to `arena2.fragside.com` (Ubuntu / Debian VPS + Nginx)
+## Single-Command Docker Deploy (`arena2.fragside.com`)
+
+Run this single command on your VPS (installs or updates cleanly, builds & starts the `fragside-arena2` Docker container on port `8082`, and automatically configures Nginx + Certbot HTTPS if Nginx is installed):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/EthanNixon-mascot/fragside-arena2/main/deploy/setup.sh | bash
+```
+
+Optional overrides (if you want a different port or domain):
+```bash
+PORT=8085 DOMAIN=arena2.fragside.com curl -fsSL https://raw.githubusercontent.com/EthanNixon-mascot/fragside-arena2/main/deploy/setup.sh | bash
+```
+
+Or run directly with Docker Compose:
+```bash
+git clone https://github.com/EthanNixon-mascot/fragside-arena2.git && cd fragside-arena2 && docker compose up -d --build
+```
+
+## Manual Deploy (Without Docker)
 
 1. **Clone and build on your VPS** (requires Node.js 20+):
    ```bash
@@ -49,11 +67,10 @@ npm run build    # outputs static production bundle to dist/
    sudo ln -s /etc/nginx/sites-available/arena2.fragside.com /etc/nginx/sites-enabled/
    sudo nginx -t && sudo systemctl reload nginx
    ```
-3. **Enable HTTPS via Certbot** (recommended so browser Pointer Lock & Web Audio work seamlessly):
+3. **Enable HTTPS via Certbot**:
    ```bash
    sudo certbot --nginx -d arena2.fragside.com
    ```
-4. **Future updates:** Run `./deploy/deploy.sh` inside `/var/www/arena2.fragside.com`.
 
 ## Adding New Operator Models (`.glb`) Permanently
 
