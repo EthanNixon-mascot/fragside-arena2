@@ -22,6 +22,7 @@ export interface ArenaData {
   sealSpawn: SpawnPoint;
   opforSpawn: SpawnPoint;
   botCoverNodes: CoverNode[];
+  botWaypoints: THREE.Vector3[];
   arenaBounds: { minX: number; maxX: number; minZ: number; maxZ: number };
 }
 
@@ -392,17 +393,55 @@ export async function buildArenaCrossroads(
     }
   }
 
-  // --- 5. Tactical Cover Nodes for 1v1 Duel Bot (Aligned with Spawn Bunkers & Mid Pillbox) ---
+  // --- 5. Tactical Cover Nodes & Open-Floor Waypoint Graph for 1v1 Duel Bot ---
   const botCoverNodes: CoverNode[] = [
-    { id: 'opfor_spawn_l', position: new THREE.Vector3(-3.2, 0, -15.6), peekOffset: new THREE.Vector3(-5.0, 0, -13.2), lane: 'left', crouchCover: false },
-    { id: 'opfor_spawn_r', position: new THREE.Vector3(3.2, 0, -15.6), peekOffset: new THREE.Vector3(5.0, 0, -13.2), lane: 'right', crouchCover: false },
-    { id: 'opfor_bunker_l', position: new THREE.Vector3(-5.2, 0, -8.8), peekOffset: new THREE.Vector3(-3.1, 0, -7.2), lane: 'left', crouchCover: false },
-    { id: 'opfor_bunker_r', position: new THREE.Vector3(5.2, 0, -8.8), peekOffset: new THREE.Vector3(3.1, 0, -7.2), lane: 'right', crouchCover: false },
-    { id: 'opfor_mid_wall', position: new THREE.Vector3(0.0, 0, -9.8), peekOffset: new THREE.Vector3(-2.3, 0, -8.5), lane: 'mid', crouchCover: true },
-    { id: 'mid_pillbox_l', position: new THREE.Vector3(-1.4, 0, -2.0), peekOffset: new THREE.Vector3(-3.6, 0, -1.6), lane: 'mid', crouchCover: true },
-    { id: 'mid_pillbox_r', position: new THREE.Vector3(1.4, 0, -2.0), peekOffset: new THREE.Vector3(3.6, 0, -1.6), lane: 'mid', crouchCover: true },
-    { id: 'flank_l_wall', position: new THREE.Vector3(-9.2, 0, -10.8), peekOffset: new THREE.Vector3(-8.4, 0, -8.0), lane: 'left', crouchCover: false },
-    { id: 'flank_r_wall', position: new THREE.Vector3(9.2, 0, -10.8), peekOffset: new THREE.Vector3(8.4, 0, -8.0), lane: 'right', crouchCover: false },
+    { id: 'opfor_spawn_l', position: new THREE.Vector3(-4.8, 0, -15.4), peekOffset: new THREE.Vector3(-5.4, 0, -12.8), lane: 'left', crouchCover: false },
+    { id: 'opfor_spawn_r', position: new THREE.Vector3(4.8, 0, -15.4), peekOffset: new THREE.Vector3(5.4, 0, -12.8), lane: 'right', crouchCover: false },
+    { id: 'opfor_bunker_l', position: new THREE.Vector3(-5.2, 0, -9.0), peekOffset: new THREE.Vector3(-2.8, 0, -6.8), lane: 'left', crouchCover: false },
+    { id: 'opfor_bunker_r', position: new THREE.Vector3(5.2, 0, -9.0), peekOffset: new THREE.Vector3(2.8, 0, -6.8), lane: 'right', crouchCover: false },
+    { id: 'opfor_mid_wall', position: new THREE.Vector3(0.0, 0, -9.8), peekOffset: new THREE.Vector3(-2.3, 0, -8.2), lane: 'mid', crouchCover: true },
+    { id: 'mid_pillbox_l', position: new THREE.Vector3(-1.4, 0, -2.4), peekOffset: new THREE.Vector3(-3.2, 0, -2.0), lane: 'mid', crouchCover: true },
+    { id: 'mid_pillbox_r', position: new THREE.Vector3(1.4, 0, -2.4), peekOffset: new THREE.Vector3(3.2, 0, -2.0), lane: 'mid', crouchCover: true },
+    { id: 'flank_l_wall', position: new THREE.Vector3(-8.4, 0, -10.8), peekOffset: new THREE.Vector3(-7.6, 0, -6.6), lane: 'left', crouchCover: false },
+    { id: 'flank_r_wall', position: new THREE.Vector3(8.4, 0, -10.8), peekOffset: new THREE.Vector3(7.6, 0, -6.6), lane: 'right', crouchCover: false },
+  ];
+
+  // Clean open-floor navigation waypoints (auto-connected via CollisionWorld raycast in DuelBot)
+  const botWaypoints: THREE.Vector3[] = [
+    // OPFOR Spawn & both doorway exits around Spawn Blast Bunker (z = -14.2, x in [-4.2, 4.2])
+    new THREE.Vector3(0.0, 0, -18.6),
+    new THREE.Vector3(-3.2, 0, -18.2),
+    new THREE.Vector3(3.2, 0, -18.2),
+    new THREE.Vector3(-5.4, 0, -17.4),
+    new THREE.Vector3(5.4, 0, -17.4),
+    new THREE.Vector3(-5.4, 0, -14.4),
+    new THREE.Vector3(5.4, 0, -14.4),
+    new THREE.Vector3(-11.0, 0, -17.0),
+    new THREE.Vector3(11.0, 0, -17.0),
+    new THREE.Vector3(-11.0, 0, -13.4),
+    new THREE.Vector3(11.0, 0, -13.4),
+    // North courtyard connectors (clear of crates at (±2.4, -11.4) & L-bunkers at (±5.2, -7.4))
+    new THREE.Vector3(-4.6, 0, -12.4),
+    new THREE.Vector3(4.6, 0, -12.4),
+    new THREE.Vector3(0.0, 0, -12.2),
+    new THREE.Vector3(-7.8, 0, -11.4),
+    new THREE.Vector3(7.8, 0, -11.4),
+    new THREE.Vector3(-2.4, 0, -9.8),
+    new THREE.Vector3(2.4, 0, -9.8),
+    new THREE.Vector3(0.0, 0, -9.8),
+    new THREE.Vector3(-7.6, 0, -7.2),
+    new THREE.Vector3(7.6, 0, -7.2),
+    new THREE.Vector3(-2.6, 0, -6.4),
+    new THREE.Vector3(2.6, 0, -6.4),
+    // Mid-arena lanes & flanks
+    new THREE.Vector3(-6.2, 0, -3.6),
+    new THREE.Vector3(6.2, 0, -3.6),
+    new THREE.Vector3(-1.8, 0, -3.2),
+    new THREE.Vector3(1.8, 0, -3.2),
+    new THREE.Vector3(-5.6, 0, -0.4),
+    new THREE.Vector3(5.6, 0, -0.4),
+    new THREE.Vector3(-8.4, 0, -3.0),
+    new THREE.Vector3(8.4, 0, -3.0),
   ];
 
   return {
@@ -411,6 +450,7 @@ export async function buildArenaCrossroads(
     sealSpawn: { position: new THREE.Vector3(0, 0, 18.8), yaw: 0 },
     opforSpawn: { position: new THREE.Vector3(0, 0, -18.8), yaw: Math.PI },
     botCoverNodes,
+    botWaypoints,
     arenaBounds: { minX: -12.2, maxX: 12.2, minZ: -21.2, maxZ: 21.2 },
   };
 }

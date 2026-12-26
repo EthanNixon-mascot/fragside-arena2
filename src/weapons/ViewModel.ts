@@ -95,6 +95,43 @@ export class ViewModel {
             if (!muzzleNode && (n === 'muzzlesocket' || n === 'muzzledevicetip' || n.includes('muzzle'))) {
               muzzleNode = obj;
             }
+
+            // Fix thumb clipping through handguards / receiver / pistol slide across all 4 FP rigs
+            // Note: Three.js GLTFLoader sanitizes '.' out of bone names (e.g. 'Bone_L.020' -> 'Bone_L020')
+            const boneKey = obj.name.replace(/\./g, '');
+            if (boneKey === 'IK_Hand_Cntrl_L') {
+              if (id === 'p226') {
+                obj.position.x -= 0.018;
+                obj.position.y -= 0.024;
+              } else if (id === 'ak47') {
+                obj.position.x -= 0.014;
+                obj.position.y -= 0.014;
+              } else {
+                obj.position.x -= 0.012;
+                obj.position.y -= 0.012;
+              }
+            } else if (boneKey === 'Bone_L020') {
+              // Tuck left thumb cleanly flush along the left side of the handguard (no clipping, no splay)
+              if (id === 'm4a1') {
+                obj.rotateX(0.88);
+                obj.rotateZ(-0.08);
+              } else if (id === 'p226') {
+                obj.rotateX(0.55);
+                obj.rotateZ(-0.32);
+              } else {
+                obj.rotateX(0.72);
+                obj.rotateZ(-0.42);
+              }
+            } else if (boneKey === 'Bone_L021') {
+              obj.rotateX(id === 'm4a1' ? 0.42 : 0.32);
+              obj.rotateZ(id === 'm4a1' ? 0.08 : -0.18);
+            } else if (boneKey === 'Bone_L022') {
+              obj.rotateX(0.24);
+            } else if (boneKey === 'Bone_R020' && id === 'p226') {
+              obj.rotateX(0.35);
+              obj.rotateZ(0.25);
+            }
+
             if (obj instanceof THREE.Mesh) {
               obj.castShadow = false;
               obj.receiveShadow = true;

@@ -30,6 +30,8 @@ export interface HudSnapshot {
   counterStrafed: boolean;
   stance: 'STAND' | 'CROUCH' | 'WALK' | 'AIR';
   crosshairSpreadPx: number;
+  crosshairRecoilX: number;
+  crosshairRecoilY: number;
   phase: RoundPhase;
   phaseTimer: number;
   roundTimer: number;
@@ -48,6 +50,7 @@ export interface HudSnapshot {
 export interface UICallbacks {
   onResumePlay: () => void;
   onStartNewMatch: (mode: GameMode, difficulty: BotDifficulty) => void;
+  onExitToMainMenu: () => void;
   onSettingsChanged: (settings: GameSettings) => void;
   onSelectPlayerOperator: (entry: OperatorEntry) => void;
   onSelectBotOperator: (entry: OperatorEntry) => void;
@@ -255,7 +258,7 @@ export class UIManager {
           <div class="shell-header">
             <div class="brand-block">
               <h1>FRAGSIDE <span>// ARENA 2</span></h1>
-              <div class="brand-sub">CROSSROADS 1V1 · 128-TICK RAW-INPUT ENGINE · BUILD 1.5</div>
+              <div class="brand-sub">CROSSROADS 1V1 · 128-TICK RAW-INPUT ENGINE · BUILD 1.6</div>
             </div>
             <div class="nav-tabs" id="nav-tabs">
               <button class="nav-tab active" data-tab="deploy">DEPLOY</button>
@@ -268,8 +271,9 @@ export class UIManager {
           <div class="shell-footer">
             <span class="footer-hint" id="footer-hint">WASD + COUNTER-STRAFE · [1-4] WEAPONS · RMB SUPPRESSOR / SCOPE · [F] INSPECT</span>
             <div style="display:flex;gap:10px;">
-              <button class="btn hidden" id="btn-restart-match">RESTART MATCH</button>
-              <button class="btn btn-primary" id="btn-play-resume">DEPLOY TO ARENA</button>
+              <button class="btn btn-danger hidden" id="btn-exit-match" type="button">EXIT TO MAIN MENU</button>
+              <button class="btn hidden" id="btn-restart-match" type="button">RESTART MATCH</button>
+              <button class="btn btn-primary" id="btn-play-resume" type="button">DEPLOY TO ARENA</button>
             </div>
           </div>
         </div>
@@ -345,6 +349,12 @@ export class UIManager {
       this.cbs.onStartNewMatch(this.settings.gameMode, this.settings.botDifficulty);
     });
 
+    document.getElementById('btn-exit-match')!.addEventListener('click', () => {
+      this.hasDeployedOnce = false;
+      this.cbs.onExitToMainMenu();
+      this.openMenu('deploy');
+    });
+
     const hudMenuBtn = document.getElementById('btn-hud-menu');
     hudMenuBtn?.addEventListener('mousedown', (e) => e.stopPropagation());
     hudMenuBtn?.addEventListener('click', (e) => {
@@ -381,8 +391,10 @@ export class UIManager {
     this.menuBackdropEl.classList.remove('hidden');
     const playBtn = document.getElementById('btn-play-resume')!;
     const restartBtn = document.getElementById('btn-restart-match')!;
+    const exitBtn = document.getElementById('btn-exit-match')!;
     playBtn.textContent = this.hasDeployedOnce ? 'RESUME MATCH' : 'DEPLOY TO ARENA';
     restartBtn.classList.toggle('hidden', !this.hasDeployedOnce);
+    exitBtn.classList.toggle('hidden', !this.hasDeployedOnce);
     this.setActiveTab(tab ?? this.activeTab);
   }
 
@@ -689,6 +701,10 @@ export class UIManager {
               <option value="#ffffff" ${s.crosshairColor === '#ffffff' ? 'selected' : ''}>White</option>
             </select>
           </div>
+          <div class="setting-row">
+            <label>Crosshair Follows Recoil</label>
+            <input type="checkbox" id="set-ch-recoil" ${s.crosshairFollowRecoil ? 'checked' : ''} />
+          </div>
         </div>
 
         <div class="briefing-card">
@@ -722,7 +738,7 @@ export class UIManager {
 
       <div class="briefing-card keybinds-card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:12px;">
-          <h3 style="margin:0;">CONTROLS &amp; KEYBINDS <span style="color:var(--text-muted);font-weight:400;font-size:12px;">(CLICK ANY ACTION, THEN PRESS KEY OR MOUSE BUTTON · ESC CANCELS)</span></h3>
+          <h3 style="margin:0;">CONTROLS &amp; KEYBINDS <span style="color:var(--text-muted);font-weight:400;font-size:12px;">(CLICK ANY ACTION, THEN PRESS KEY, MOUSE BUTTON, OR SCROLL WHEEL · ESC CANCELS)</span></h3>
           <button class="btn btn-small" id="btn-reset-keybinds" type="button">RESET DEFAULTS</button>
         </div>
         <div class="keybinds-grid">
@@ -771,6 +787,9 @@ export class UIManager {
     bind('set-ch-color', (el) => {
       this.settings.crosshairColor = el.value;
     });
+    bind('set-ch-recoil', (el) => {
+      this.settings.crosshairFollowRecoil = (el as HTMLInputElement).checked;
+    });
     bind('set-gfx', (el) => {
       this.settings.graphicsQuality = el.value as GraphicsQuality;
     });
@@ -784,7 +803,7 @@ export class UIManager {
       this.settings.showFps = (el as HTMLInputElement).checked;
     });
 
-    // Interactive click-to-rebind handlers (supports keyboard keys + mouse buttons LMB/RMB/MMB/M4/M5)
+    // Interactive click-to-rebind handlers (supports keyboard keys, mouse buttons, AND mwheelup/mwheeldown!)
     container.querySelectorAll<HTMLButtonElement>('.keybind-btn').forEach((btn) => {
       btn.addEventListener('click', (clickEvt) => {
         clickEvt.stopPropagation();
@@ -792,12 +811,13 @@ export class UIManager {
         this.cancelKeybindCapture?.();
 
         btn.classList.add('listening');
-        btn.textContent = 'PRESS KEY...';
+        btn.textContent = 'PRESS / SCROLL...';
         this.cbs.onSetKeybindCapture(true);
 
         const finish = (newCode?: string) => {
           window.removeEventListener('keydown', onKey, true);
           window.removeEventListener('mousedown', onMouse, true);
+          window.removeEventListener('wheel', onWheel, true);
           window.removeEventListener('contextmenu', onCtx, true);
           this.cancelKeybindCapture = null;
           this.cbs.onSetKeybindCapture(false);
@@ -826,6 +846,13 @@ export class UIManager {
           finish(`Mouse${e.button}`);
         };
 
+        const onWheel = (e: WheelEvent) => {
+          if (Math.abs(e.deltaY) < 2) return;
+          e.preventDefault();
+          e.stopPropagation();
+          finish(e.deltaY > 0 ? 'WheelDown' : 'WheelUp');
+        };
+
         const onCtx = (e: MouseEvent) => {
           e.preventDefault();
           e.stopPropagation();
@@ -838,6 +865,7 @@ export class UIManager {
           if (!this.cancelKeybindCapture) return;
           window.addEventListener('keydown', onKey, true);
           window.addEventListener('mousedown', onMouse, true);
+          window.addEventListener('wheel', onWheel, { capture: true, passive: false });
           window.addEventListener('contextmenu', onCtx, true);
         }, 0);
       });
@@ -996,7 +1024,7 @@ export class UIManager {
     if (scoped) {
       this.scopeZoomEl.textContent = `${snap.scopeZoom.toFixed(1)}× MIL-DOT`;
     } else {
-      this.updateCrosshair(snap.crosshairSpreadPx);
+      this.updateCrosshair(snap.crosshairSpreadPx, snap.crosshairRecoilX, snap.crosshairRecoilY);
     }
 
     // Killfeed (diff-checked so DOM only updates on change)
@@ -1042,12 +1070,18 @@ export class UIManager {
     }
   }
 
-  private updateCrosshair(spreadPx: number): void {
+  private updateCrosshair(spreadPx: number, recoilX: number, recoilY: number): void {
     const color = this.settings.crosshairColor;
     const style = this.settings.crosshairStyle;
     const size = this.settings.crosshairSize;
     const thick = 2;
     const gap = style === 'dynamic' ? Math.round(this.settings.crosshairGap + spreadPx) : this.settings.crosshairGap;
+
+    if (this.settings.crosshairFollowRecoil) {
+      this.crosshairEl.style.transform = `translate(${recoilX.toFixed(1)}px, ${recoilY.toFixed(1)}px)`;
+    } else {
+      this.crosshairEl.style.transform = 'translate(0px, 0px)';
+    }
 
     this.chDot.style.background = color;
     this.chDot.style.display = style === 'dot' ? 'block' : 'none';

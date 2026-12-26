@@ -433,11 +433,23 @@ export class InputManager {
       'wheel',
       (e) => {
         if (!this.gameplayActive || this.captureMode) return;
+        if (Math.abs(e.deltaY) <= 2) return;
+
+        const code = e.deltaY > 0 ? 'WheelDown' : 'WheelUp';
+        const isBound = (Object.values(this.bindings) as string[]).includes(code);
+        if (isBound) {
+          e.preventDefault();
+          // Trigger momentary press + immediate release so mwheeldown jump / fire / slots work cleanly!
+          this.handleInputDown(code, false, () => e.preventDefault());
+          this.handleInputUp(code);
+          return;
+        }
+
         if (Math.abs(e.deltaY) > 4) {
           this.wheelDelta = e.deltaY > 0 ? 1 : -1;
         }
       },
-      { passive: true },
+      { passive: false },
     );
 
     window.addEventListener('keydown', (e) => {

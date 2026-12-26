@@ -69,6 +69,7 @@ class ArenaGame {
   private sprayIndex = 0;
   private recoilPunchPitch = 0;
   private recoilPunchYaw = 0;
+  private fireBloomPx = 0;
   private scopeStage = 0; // 0 = hip, 1 = zoom1, 2 = zoom2
   private practiceRespawnTimer = 0;
 
@@ -155,6 +156,14 @@ class ArenaGame {
         this.input.setGameplayActive(true);
         window.focus();
       },
+      onExitToMainMenu: () => {
+        if (this.input.isLocked()) {
+          this.input.exitPointerLock();
+        }
+        this.input.setGameplayActive(false);
+        this.setScopeStage(0);
+        this.startNewMatch();
+      },
       onSettingsChanged: (next) => {
         this.settings = next;
         saveSettings(next);
@@ -227,6 +236,7 @@ class ArenaGame {
       ]);
       this.player = new PlayerController(collisionWorld);
       this.bot = new DuelBot(this.scene, this.assets, collisionWorld);
+      this.bot.setWaypoints(this.arena.botWaypoints);
       const botOp = this.registry.getById(this.settings.botOperatorId);
       await this.bot.setOperator(botOp).catch(() => {});
 
@@ -435,11 +445,12 @@ class ArenaGame {
     // Advance deterministic recoil index
     this.sprayIndex = Math.min(def.sprayPattern.length - 1, this.sprayIndex + 1);
 
-    // Visual camera recoil kick (smoothly synced to deterministic delta)
-    const dPitch = Math.max(0.22, curPt.pitch - prevPt.pitch);
+    // Visual camera recoil kick + crisp crosshair firing bloom
+    const dPitch = Math.max(0.26, curPt.pitch - prevPt.pitch);
     const dYaw = curPt.yaw - prevPt.yaw;
-    this.recoilPunchPitch = Math.min(8.5, this.recoilPunchPitch + dPitch * def.cameraKickScale);
-    this.recoilPunchYaw += dYaw * def.cameraKickScale * 0.55;
+    this.recoilPunchPitch = Math.min(9.5, this.recoilPunchPitch + dPitch * def.cameraKickScale);
+    this.recoilPunchYaw += dYaw * def.cameraKickScale * 0.65;
+    this.fireBloomPx = Math.min(24, this.fireBloomPx + (def.automatic ? 7.5 : 9.5));
 
     // Compute exact hitscan bullet direction from eye + deterministic spray + tiny spread
     const eyePos = this.player.getEyePosition();
@@ -600,14 +611,16 @@ class ArenaGame {
       }
     }
 
-    // Smooth deterministic recoil & camera punch recovery
+    // Smooth deterministic recoil, camera punch & crosshair bloom recovery
     const holdingFire = active && this.input.state.fire && def.automatic && this.playerAlive && !frozen;
     if (!holdingFire && this.fireCooldown <= 0.02) {
       this.sprayIndex = Math.max(0, this.sprayIndex - def.recoveryRate * dt);
     }
-    const punchDecay = Math.exp(-13.5 * dt);
+    const punchDecay = Math.exp((holdingFire ? -8.5 : -12.5) * dt);
     this.recoilPunchPitch *= punchDecay;
     this.recoilPunchYaw *= punchDecay;
+    this.fireBloomPx *= Math.exp(-9.5 * dt);
+    if (this.fireBloomPx < 0.05) this.fireBloomPx = 0;
 
     if (active && this.playerAlive) {
       if (this.input.consumeReloadJustPressed()) {
@@ -797,10 +810,20 @@ class ArenaGame {
     // Render 3D scene
     this.renderer.render(this.scene, this.camera);
 
-    // Update HUD
+    // Update HUD (with live recoil-following crosshair projection + dynamic firing bloom)
     const st = this.weaponStates[this.currentWeapon];
     const spreadDeg = this.computeCurrentSpreadDeg();
-    const crosshairSpreadPx = spreadDeg * 7.2 + this.sprayIndex * 1.1;
+    const crosshairSpreadPx = spreadDeg * 7.8 + this.fireBloomPx + this.sprayIndex * 0.85;
+
+    // Project active spray pattern angle difference relative to camera punch into exact screen pixels
+    const activeSpray = sampleSprayPattern(def, this.sprayIndex);
+    const fovRad = (this.camera.fov * Math.PI) / 180;
+    const pxPerRad = (window.innerHeight * 0.5) / Math.tan(fovRad * 0.5);
+    const netPitchDeg = activeSpray.pitch * 0.85 + this.recoilPunchPitch * 0.35;
+    const netYawDeg = activeSpray.yaw * 0.85 + this.recoilPunchYaw * 0.35;
+    const crosshairRecoilY = -Math.tan((netPitchDeg * Math.PI) / 180) * pxPerRad;
+    const crosshairRecoilX = -Math.tan((netYawDeg * Math.PI) / 180) * pxPerRad;
+
     const playerOp = this.registry.getById(this.settings.playerOperatorId);
     const botOp = this.registry.getById(this.settings.botOperatorId);
 
@@ -824,6 +847,8 @@ class ArenaGame {
               ? 'WALK'
               : 'STAND',
         crosshairSpreadPx,
+        crosshairRecoilX,
+        crosshairRecoilY,
         phase: this.match.phase,
         phaseTimer: this.match.phaseTimer,
         roundTimer: this.match.roundTimer,

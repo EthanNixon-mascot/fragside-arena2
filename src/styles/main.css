@@ -1276,3 +1276,15 @@ body {
   border-color: #fff;
   color: #fff;
 }
+
+.btn-danger {
+  border-color: rgba(207, 70, 56, 0.72);
+  color: #f08a80;
+  background: rgba(120, 26, 20, 0.34);
+}
+
+.btn-danger:hover {
+  border-color: var(--danger);
+  background: rgba(207, 70, 56, 0.32);
+  color: #fff;
+}
