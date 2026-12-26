@@ -21,7 +21,7 @@ import { DuelBot } from './bot/DuelBot';
 import { MatchManager } from './game/MatchManager';
 import { UIManager } from './ui/UIManager';
 
-const FIXED_DT = 1 / 64; // Authentic 64-tick simulation loop (Phase 2 netcode ready)
+const FIXED_DT = 1 / 128; // Competitive 128-tick simulation with full per-frame raw input & sub-tick interpolation
 
 interface WeaponRuntimeState {
   mag: number;
@@ -36,14 +36,15 @@ class ArenaGame {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly sunLight: THREE.DirectionalLight;
 
+  private settings: GameSettings = loadSettings();
   private readonly assets = new AssetManager();
   private readonly audio = new AudioEngine();
-  private readonly input = new InputManager(this.canvas);
+  private readonly input = new InputManager(this.canvas, this.settings.keybinds);
   private readonly registry = new OperatorRegistry();
   private readonly match = new MatchManager();
   private readonly raycaster = new THREE.Raycaster();
+  private readonly tmpEyePos = new THREE.Vector3();
 
-  private settings: GameSettings = loadSettings();
   private ui!: UIManager;
   private effects!: EffectsManager;
   private viewModel!: ViewModel;
@@ -77,13 +78,13 @@ class ArenaGame {
   private fpsFrames = 0;
   private fpsAccum = 0;
   private currentFps = 60;
+  private shadowAccum = 0;
   private lastMouseDX = 0;
   private lastMouseDY = 0;
 
   private isSoftwareGpu = false;
   private menuRenderedOnce = false;
   private stillPreviewMode = false;
-  private lastStillRender = 0;
 
   constructor() {
     this.renderer = new THREE.WebGLRenderer({
@@ -157,6 +158,7 @@ class ArenaGame {
       onSettingsChanged: (next) => {
         this.settings = next;
         saveSettings(next);
+        this.input.setBindings(next.keybinds);
         this.applyGraphicsSettings();
         this.audio.setVolume(next.masterVolume);
         this.updateCameraFov();
@@ -184,6 +186,9 @@ class ArenaGame {
         }
         this.input.setGameplayActive(false);
         this.ui.openMenu('operators');
+      },
+      onSetKeybindCapture: (capturing) => {
+        this.input.setCaptureMode(capturing);
       },
     });
 
@@ -221,7 +226,7 @@ class ArenaGame {
         this.audio.prefetchRawAudio(),
       ]);
       this.player = new PlayerController(collisionWorld);
-      this.bot = new DuelBot(this.scene, this.assets);
+      this.bot = new DuelBot(this.scene, this.assets, collisionWorld);
       const botOp = this.registry.getById(this.settings.botOperatorId);
       await this.bot.setOperator(botOp).catch(() => {});
 
@@ -290,15 +295,16 @@ class ArenaGame {
     const maxDpr = this.isSoftwareGpu
       ? 1.0
       : q === 'high'
-        ? Math.min(window.devicePixelRatio, 2)
+        ? Math.min(window.devicePixelRatio, 1.5)
         : q === 'medium'
-          ? 1.25
+          ? 1.0
           : 0.85;
     this.renderer.setPixelRatio(maxDpr);
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
 
-    const shadowSize = this.isSoftwareGpu ? 512 : q === 'high' ? 2048 : q === 'medium' ? 1024 : 512;
-    this.renderer.shadowMap.autoUpdate = !this.isSoftwareGpu;
+    const shadowSize = this.isSoftwareGpu ? 512 : q === 'high' ? 1536 : q === 'medium' ? 1024 : 512;
+    // Update shadows on demand (~30Hz in loop) instead of every 240-500Hz render frame!
+    this.renderer.shadowMap.autoUpdate = false;
     if (this.sunLight.shadow.mapSize.width !== shadowSize) {
       this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
       this.sunLight.shadow.map?.dispose();
@@ -555,23 +561,8 @@ class ArenaGame {
       }
     }
 
-    // 2. Player look & movement (native Pointer Lock + free mouse-look / edge-turn fallback)
+    // 2. Weapon switching (processed at 128-tick; raw mouse-look runs per render frame in loop() for 0-lag aim!)
     if (active) {
-      const { dx, dy } = this.input.consumeMouseDelta();
-      const keyLookSpeed = 165 * dt;
-      const keyDX = (this.input.state.lookRight ? keyLookSpeed : 0) - (this.input.state.lookLeft ? keyLookSpeed : 0);
-      const keyDY = (this.input.state.lookDown ? keyLookSpeed : 0) - (this.input.state.lookUp ? keyLookSpeed : 0);
-      const edgeDX = this.input.getEdgeTurnYawRate() * 230 * dt;
-      const totalDX = dx + keyDX + edgeDX;
-      const totalDY = dy + keyDY;
-      this.lastMouseDX = totalDX;
-      this.lastMouseDY = totalDY;
-
-      const zoom = this.getCurrentZoom();
-      const zoomFactor = zoom > 1 ? (1 / zoom) * this.settings.zoomSensitivity : 1.0;
-      this.player.applyLookDelta(totalDX, totalDY, this.settings.sensitivity, zoomFactor);
-
-      // Weapon slot switching (even during freeze time!)
       const slotReq = this.input.consumeWeaponSlot();
       if (slotReq !== null && WEAPON_ORDER[slotReq]) {
         this.equipWeapon(WEAPON_ORDER[slotReq]);
@@ -582,9 +573,6 @@ class ArenaGame {
         const nextIdx = (curIdx + wheel + WEAPON_ORDER.length) % WEAPON_ORDER.length;
         this.equipWeapon(WEAPON_ORDER[nextIdx]);
       }
-    } else {
-      this.lastMouseDX = 0;
-      this.lastMouseDY = 0;
     }
 
     const def = WEAPON_DEFS[this.currentWeapon];
@@ -644,13 +632,13 @@ class ArenaGame {
       }
     }
 
-    // 4. Bot update & enemy fire resolution
+    // 4. Bot update & enemy fire resolution (hard-blocked against solid walls!)
     const botShot = this.bot.update(
       dt,
       this.match.phase === 'freeze',
       this.settings.gameMode,
       this.settings.botDifficulty,
-      this.player.getEyePosition(),
+      this.player.getEyePosition(this.tmpEyePos),
       this.playerAlive,
       this.arena.shootableMeshes,
       this.arena.botCoverNodes,
@@ -658,10 +646,14 @@ class ArenaGame {
     );
 
     if (botShot && this.playerAlive) {
-      const dist = botShot.origin.distanceTo(this.player.getEyePosition());
+      const dist = botShot.origin.distanceTo(this.player.getEyePosition(this.tmpEyePos));
       this.audio.playShot('ak47', false, dist);
       this.effects.spawnTracer(botShot.origin, botShot.targetPoint, true);
-      if (botShot.hitPlayer) {
+      if (botShot.wallNormal) {
+        // Bullet hit solid cover in front of the player
+        this.effects.spawnImpact(botShot.targetPoint, botShot.wallNormal, 'concrete');
+        this.audio.playImpact('concrete', botShot.targetPoint.distanceTo(this.tmpEyePos));
+      } else if (botShot.hitPlayer) {
         this.playerHp = Math.max(0, this.playerHp - botShot.damage);
         this.match.recordPlayerDamaged(botShot.damage);
         this.ui.triggerDamageFlash(botShot.headshot ? 1.0 : 0.68);
@@ -686,7 +678,7 @@ class ArenaGame {
   private stillFramesRendered = 0;
 
   private loop(now: number): void {
-    const frameDt = Math.min(0.05, (now - this.lastFrameTime) / 1000);
+    const frameDt = Math.min(0.05, Math.max(0.0005, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
 
     if (!this.stillPreviewMode || this.ui.isMenuOpen() || this.stillFramesRendered < 3) {
@@ -696,7 +688,7 @@ class ArenaGame {
     // While menu or Operator Select is open, pause gameplay and render one crisp backdrop frame
     if (this.ui.isMenuOpen()) {
       if (!this.menuRenderedOnce) {
-        const eye = this.player.getEyePosition();
+        const eye = this.player.getEyePosition(this.tmpEyePos);
         this.camera.position.copy(eye);
         this.camera.rotation.set(this.player.pitch, this.player.yaw, 0, 'YXZ');
         this.viewModel.update(0.016, 0, true, 0, 0, 0);
@@ -713,20 +705,16 @@ class ArenaGame {
       this.stillFramesRendered++;
       const camParam = new URLSearchParams(window.location.search).get('cam');
       if (camParam === 'spawn') {
-        // Show SEAL spawn directly behind the full-height Spawn Protection Blast Bunker
         this.player.teleport(new THREE.Vector3(0, 0, 18.8), 0.14);
         this.bot.position.set(0, 0, -18.8);
+        this.bot.prevPosition.set(0, 0, -18.8);
       } else {
-        // Tactical mid-lane peek showing L-bunkers, Jersey barriers, mid pillbox & peeking OPFOR bot
         this.player.teleport(new THREE.Vector3(-2.0, 0, 10.6), 0.045);
         this.bot.position.set(-2.6, 0, -2.2);
+        this.bot.prevPosition.set(-2.6, 0, -2.2);
       }
       this.bot.yaw = 0;
-      if (this.bot.rig) {
-        this.bot.rig.root.position.copy(this.bot.position);
-        this.bot.rig.root.rotation.y = 0;
-        this.bot.rig.update(0.016);
-      }
+      this.bot.prevYaw = 0;
       this.drawTimer = 0;
     }
 
@@ -739,17 +727,41 @@ class ArenaGame {
       this.fpsAccum = 0;
     }
 
-    // Fixed 64-tick physics & gameplay step
+    // 0-latency per-frame raw mouse look (runs at full monitor refresh rate: 60Hz–500Hz!)
+    const { dx, dy } = this.input.consumeMouseDelta();
+    const keyLookSpeed = 165 * frameDt;
+    const keyDX = (this.input.state.lookRight ? keyLookSpeed : 0) - (this.input.state.lookLeft ? keyLookSpeed : 0);
+    const keyDY = (this.input.state.lookDown ? keyLookSpeed : 0) - (this.input.state.lookUp ? keyLookSpeed : 0);
+    const edgeDX = this.input.getEdgeTurnYawRate() * 230 * frameDt;
+    const totalDX = dx + keyDX + edgeDX;
+    const totalDY = dy + keyDY;
+    this.lastMouseDX = totalDX;
+    this.lastMouseDY = totalDY;
+
+    const zoom = this.getCurrentZoom();
+    const zoomFactor = zoom > 1 ? (1 / zoom) * this.settings.zoomSensitivity : 1.0;
+    this.player.applyLookDelta(totalDX, totalDY, this.settings.sensitivity, zoomFactor);
+
+    // Fixed 128-tick physics & gameplay step
     this.accumulator += frameDt;
     let steps = 0;
-    while (this.accumulator >= FIXED_DT && steps < 5) {
+    while (this.accumulator >= FIXED_DT && steps < 10) {
       this.stepFixed(FIXED_DT);
       this.accumulator -= FIXED_DT;
       steps++;
     }
+    if (this.accumulator > FIXED_DT) {
+      this.accumulator = FIXED_DT;
+    }
 
-    // Update camera transform (eye + smooth recoil kick)
-    const eye = this.player.getEyePosition();
+    // Sub-tick interpolation factor (eliminates 64Hz/128Hz beat stutter on 60Hz/144Hz/240Hz/360Hz/500Hz monitors!)
+    const alpha = this.stillPreviewMode ? 1 : this.accumulator / FIXED_DT;
+
+    // Update bot visuals smoothly with sub-tick interpolation
+    this.bot.applyInterpolatedVisuals(alpha, frameDt);
+
+    // Update camera transform with sub-tick interpolated eye position + smooth recoil kick
+    const eye = this.player.getInterpolatedEyePosition(alpha, this.tmpEyePos);
     if (!this.playerAlive) {
       eye.y = Math.max(0.45, eye.y - 0.85);
     }
@@ -774,6 +786,13 @@ class ArenaGame {
       this.lastMouseDY,
       reloadProgress,
     );
+
+    // Throttle dynamic shadow-map updates to 30Hz (static sun + arena, only bot moves) for ultra-high FPS
+    this.shadowAccum += frameDt;
+    if (this.stillPreviewMode || (!this.isSoftwareGpu && this.shadowAccum >= 1 / 30)) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowAccum = 0;
+    }
 
     // Render 3D scene
     this.renderer.render(this.scene, this.camera);

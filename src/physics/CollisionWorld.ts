@@ -18,6 +18,12 @@ export interface MoveResult {
   hitWall: boolean;
 }
 
+export interface SolidRayHit {
+  distance: number;
+  point: THREE.Vector3;
+  normal: THREE.Vector3;
+}
+
 /**
  * Zero-dependency, deterministic 3D swept cylinder-vs-OBB collision solver.
  * Uses Three.js-exact Y-rotation transforms and authentic Quake/Source ClipVelocity
@@ -246,5 +252,143 @@ export class CollisionWorld {
     const ex = lx - clx;
     const ez = lz - clz;
     return ex * ex + ez * ez < radius * radius;
+  }
+
+  /**
+   * Analytic ray-vs-OBB intersection against all solid map colliders.
+   * Immune to Three.js single-sided back-face culling (returns distance 0 if origin is inside a solid box).
+   */
+  raycastSolid(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): SolidRayHit | null {
+    let bestT = maxDist;
+    let bestHitBox: BoxCollider | null = null;
+    let bestNormalLocalX = 0;
+    let bestNormalLocalY = 0;
+    let bestNormalLocalZ = 0;
+
+    for (const b of this.boxes) {
+      // Transform ray origin & direction into box-local space (inverse Three.js rotation.y = rotY)
+      const ox = origin.x - b.cx;
+      const oy = origin.y - b.cy;
+      const oz = origin.z - b.cz;
+      const lox = ox * b.cos - oz * b.sin;
+      const loy = oy;
+      const loz = ox * b.sin + oz * b.cos;
+
+      const ldx = dir.x * b.cos - dir.z * b.sin;
+      const ldy = dir.y;
+      const ldz = dir.x * b.sin + dir.z * b.cos;
+
+      // Immediate block if ray starts inside the solid box
+      if (Math.abs(lox) <= b.hx && Math.abs(loy) <= b.hy && Math.abs(loz) <= b.hz) {
+        return {
+          distance: 0,
+          point: origin.clone(),
+          normal: dir.clone().negate(),
+        };
+      }
+
+      let tMin = 0;
+      let tMax = bestT;
+      let hitNX = 0;
+      let hitNY = 0;
+      let hitNZ = 0;
+
+      // X slab
+      if (Math.abs(ldx) < 1e-8) {
+        if (lox < -b.hx || lox > b.hx) continue;
+      } else {
+        const inv = 1 / ldx;
+        let t1 = (-b.hx - lox) * inv;
+        let t2 = (b.hx - lox) * inv;
+        let nx = -1;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+          nx = 1;
+        }
+        if (t1 > tMin) {
+          tMin = t1;
+          hitNX = nx;
+          hitNY = 0;
+          hitNZ = 0;
+        }
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) continue;
+      }
+
+      // Y slab
+      if (Math.abs(ldy) < 1e-8) {
+        if (loy < -b.hy || loy > b.hy) continue;
+      } else {
+        const inv = 1 / ldy;
+        let t1 = (-b.hy - loy) * inv;
+        let t2 = (b.hy - loy) * inv;
+        let ny = -1;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+          ny = 1;
+        }
+        if (t1 > tMin) {
+          tMin = t1;
+          hitNX = 0;
+          hitNY = ny;
+          hitNZ = 0;
+        }
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) continue;
+      }
+
+      // Z slab
+      if (Math.abs(ldz) < 1e-8) {
+        if (loz < -b.hz || loz > b.hz) continue;
+      } else {
+        const inv = 1 / ldz;
+        let t1 = (-b.hz - loz) * inv;
+        let t2 = (b.hz - loz) * inv;
+        let nz = -1;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+          nz = 1;
+        }
+        if (t1 > tMin) {
+          tMin = t1;
+          hitNX = 0;
+          hitNY = 0;
+          hitNZ = nz;
+        }
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) continue;
+      }
+
+      if (tMin >= 0 && tMin < bestT) {
+        bestT = tMin;
+        bestHitBox = b;
+        bestNormalLocalX = hitNX;
+        bestNormalLocalY = hitNY;
+        bestNormalLocalZ = hitNZ;
+      }
+    }
+
+    if (!bestHitBox) return null;
+
+    // Rotate hit normal back to world space
+    const wx = bestNormalLocalX * bestHitBox.cos + bestNormalLocalZ * bestHitBox.sin;
+    const wy = bestNormalLocalY;
+    const wz = -bestNormalLocalX * bestHitBox.sin + bestNormalLocalZ * bestHitBox.cos;
+
+    return {
+      distance: bestT,
+      point: new THREE.Vector3(
+        origin.x + dir.x * bestT,
+        origin.y + dir.y * bestT,
+        origin.z + dir.z * bestT,
+      ),
+      normal: new THREE.Vector3(wx, wy, wz).normalize(),
+    };
   }
 }

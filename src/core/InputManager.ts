@@ -1,3 +1,5 @@
+import { DEFAULT_KEYBINDS, type BindableAction, type KeyBindings } from './Settings';
+
 export interface InputState {
   forward: boolean;
   backward: boolean;
@@ -35,6 +37,9 @@ export class InputManager {
     lookDown: false,
   };
 
+  private bindings: KeyBindings = { ...DEFAULT_KEYBINDS };
+  private captureMode = false;
+
   private mouseDX = 0;
   private mouseDY = 0;
   private pointerLocked = false;
@@ -59,8 +64,20 @@ export class InputManager {
   private onQuickOperatorMenu?: () => void;
   private onInspect?: () => void;
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
+  constructor(private readonly canvas: HTMLCanvasElement, initialBindings?: KeyBindings) {
+    if (initialBindings) {
+      this.bindings = { ...DEFAULT_KEYBINDS, ...initialBindings };
+    }
     this.bindEvents();
+  }
+
+  setBindings(bindings: KeyBindings): void {
+    this.bindings = { ...DEFAULT_KEYBINDS, ...bindings };
+    this.clearAll();
+  }
+
+  setCaptureMode(capturing: boolean): void {
+    this.captureMode = capturing;
   }
 
   setCallbacks(cbs: {
@@ -127,7 +144,6 @@ export class InputManager {
     };
 
     try {
-      // Request raw unadjusted mouse input first (CS-style raw input), falling back to standard Pointer Lock
       const res = req.call(this.canvas, { unadjustedMovement: true });
       if (res && typeof (res as Promise<void>).catch === 'function') {
         (res as Promise<void>).catch((err: unknown) => {
@@ -212,6 +228,108 @@ export class InputManager {
     this.reloadJustPressed = false;
   }
 
+  private matchesAction(action: BindableAction, code: string): boolean {
+    return this.bindings[action] === code;
+  }
+
+  private handleInputDown(code: string, repeat: boolean, preventDefault?: () => void): void {
+    if (this.captureMode) return;
+
+    if (this.matchesAction('scoreboard', code) && this.gameplayActive) {
+      preventDefault?.();
+      this.state.scoreboard = true;
+      return;
+    }
+
+    if (this.matchesAction('operators', code) && !repeat) {
+      preventDefault?.();
+      this.onQuickOperatorMenu?.();
+      return;
+    }
+
+    if ((code === 'Escape' || this.matchesAction('menu', code) || code === 'Backquote') && !repeat) {
+      preventDefault?.();
+      if (this.pointerLocked) {
+        this.exitPointerLock();
+        return;
+      }
+      if (performance.now() - this.lastPauseToggleMs < 150) return;
+      this.lastPauseToggleMs = performance.now();
+      this.onPauseToggle?.();
+      return;
+    }
+
+    if (!this.gameplayActive) return;
+
+    if (this.matchesAction('forward', code)) this.state.forward = true;
+    if (this.matchesAction('backward', code)) this.state.backward = true;
+    if (this.matchesAction('left', code)) this.state.left = true;
+    if (this.matchesAction('right', code)) this.state.right = true;
+
+    if (this.matchesAction('jump', code)) {
+      preventDefault?.();
+      if (!this.state.jump) this.jumpBuffered = true;
+      this.state.jump = true;
+    }
+    if (this.matchesAction('crouch', code)) this.state.crouch = true;
+    if (this.matchesAction('walk', code)) this.state.walk = true;
+
+    if (this.matchesAction('fire', code)) {
+      this.state.fire = true;
+      if (!repeat) this.fireJustPressed = true;
+    }
+    if (this.matchesAction('altFire', code)) {
+      this.state.altFire = true;
+      if (!repeat) this.altFireJustPressed = true;
+    }
+    if (this.matchesAction('reload', code)) {
+      if (!repeat) this.reloadJustPressed = true;
+      this.state.reload = true;
+    }
+    if (this.matchesAction('inspect', code) && !repeat) {
+      this.onInspect?.();
+    }
+
+    if (this.matchesAction('slot1', code)) this.weaponSlotRequest = 0;
+    if (this.matchesAction('slot2', code)) this.weaponSlotRequest = 1;
+    if (this.matchesAction('slot3', code)) this.weaponSlotRequest = 2;
+    if (this.matchesAction('slot4', code)) this.weaponSlotRequest = 3;
+
+    // Keep arrow keys as optional look keys
+    if (code === 'ArrowLeft') {
+      preventDefault?.();
+      this.state.lookLeft = true;
+    } else if (code === 'ArrowRight') {
+      preventDefault?.();
+      this.state.lookRight = true;
+    } else if (code === 'ArrowUp') {
+      preventDefault?.();
+      this.state.lookUp = true;
+    } else if (code === 'ArrowDown') {
+      preventDefault?.();
+      this.state.lookDown = true;
+    }
+  }
+
+  private handleInputUp(code: string): void {
+    if (this.matchesAction('scoreboard', code)) this.state.scoreboard = false;
+    if (this.matchesAction('forward', code)) this.state.forward = false;
+    if (this.matchesAction('backward', code)) this.state.backward = false;
+    if (this.matchesAction('left', code)) this.state.left = false;
+    if (this.matchesAction('right', code)) this.state.right = false;
+    if (this.matchesAction('jump', code)) this.state.jump = false;
+    if (this.matchesAction('crouch', code)) this.state.crouch = false;
+    if (this.matchesAction('walk', code)) this.state.walk = false;
+    if (this.matchesAction('fire', code)) this.state.fire = false;
+    if (this.matchesAction('altFire', code)) this.state.altFire = false;
+    if (this.matchesAction('reload', code)) this.state.reload = false;
+
+    if (code === 'ArrowLeft') this.state.lookLeft = false;
+    else if (code === 'ArrowRight') this.state.lookRight = false;
+    else if (code === 'ArrowUp') this.state.lookUp = false;
+    else if (code === 'ArrowDown') this.state.lookDown = false;
+  }
+
   private bindEvents(): void {
     document.addEventListener('pointerlockchange', () => {
       const wasLocked = this.pointerLocked;
@@ -233,7 +351,7 @@ export class InputManager {
     });
 
     document.addEventListener('mousemove', (e) => {
-      if (!this.gameplayActive) return;
+      if (!this.gameplayActive || this.captureMode) return;
 
       if (this.pointerLocked) {
         const mx = Math.max(-280, Math.min(280, e.movementX));
@@ -243,7 +361,7 @@ export class InputManager {
         return;
       }
 
-      // Pause unlocked mouse-look while hovering clickable HUD buttons (e.g. MENU / OPERATORS)
+      // Pause unlocked mouse-look while hovering clickable HUD buttons
       const targetEl = e.target as HTMLElement | null;
       if (targetEl?.closest?.('.hud-action-btn')) {
         this.hasLastClient = false;
@@ -251,7 +369,7 @@ export class InputManager {
         return;
       }
 
-      // Unlocked fallback (when a preview iframe sandbox blocks Pointer Lock)
+      // Unlocked fallback when a preview iframe sandbox blocks Pointer Lock
       if (!this.hasLastClient) {
         this.lastClientX = e.clientX;
         this.lastClientY = e.clientY;
@@ -265,7 +383,6 @@ export class InputManager {
         this.mouseDY += Math.max(-180, Math.min(180, dy * 1.35));
       }
 
-      // Smooth continuous edge-turn within outer 12% of viewport width (allows 360° turning without Pointer Lock)
       const vw = Math.max(320, window.innerWidth);
       const edgePx = vw * 0.12;
       if (e.clientY > 78 && e.clientX < edgePx) {
@@ -282,36 +399,30 @@ export class InputManager {
       this.edgeTurnYawRate = 0;
     });
 
-    // Request Pointer Lock on both click and mousedown (click is required by Safari/Firefox)
     this.canvas.addEventListener('click', () => {
-      if (!this.gameplayActive) return;
+      if (!this.gameplayActive || this.captureMode) return;
       if (!this.pointerLocked) {
         this.requestPointerLock();
       }
     });
 
     this.canvas.addEventListener('mousedown', (e) => {
-      if (!this.gameplayActive) return;
+      if (!this.gameplayActive || this.captureMode) return;
 
-      // Request Pointer Lock FIRST before window.focus() so user activation is preserved
       if (!this.pointerLocked) {
         this.requestPointerLock();
       }
       window.focus();
 
-      if (e.button === 0) {
-        this.state.fire = true;
-        this.fireJustPressed = true;
-      } else if (e.button === 2) {
-        // Right-click is ALWAYS dedicated to tactical secondary fire (M4A1 suppressor / AWM scope)
-        this.state.altFire = true;
-        this.altFireJustPressed = true;
+      const code = `Mouse${e.button}`;
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault();
       }
+      this.handleInputDown(code, false, () => e.preventDefault());
     });
 
     window.addEventListener('mouseup', (e) => {
-      if (e.button === 0) this.state.fire = false;
-      if (e.button === 2) this.state.altFire = false;
+      this.handleInputUp(`Mouse${e.button}`);
     });
 
     window.addEventListener('contextmenu', (e) => {
@@ -321,7 +432,7 @@ export class InputManager {
     window.addEventListener(
       'wheel',
       (e) => {
-        if (!this.gameplayActive) return;
+        if (!this.gameplayActive || this.captureMode) return;
         if (Math.abs(e.deltaY) > 4) {
           this.wheelDelta = e.deltaY > 0 ? 1 : -1;
         }
@@ -330,144 +441,14 @@ export class InputManager {
     );
 
     window.addEventListener('keydown', (e) => {
+      if (this.captureMode) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-
-      if (e.code === 'Tab' && this.gameplayActive) {
-        e.preventDefault();
-        this.state.scoreboard = true;
-        return;
-      }
-
-      if (e.code === 'KeyM' && !e.repeat) {
-        this.onQuickOperatorMenu?.();
-        return;
-      }
-
-      if ((e.code === 'Escape' || e.code === 'KeyP' || e.code === 'Backquote') && !e.repeat) {
-        e.preventDefault();
-        if (this.pointerLocked) {
-          this.exitPointerLock();
-          return;
-        }
-        if (performance.now() - this.lastPauseToggleMs < 150) return;
-        this.lastPauseToggleMs = performance.now();
-        this.onPauseToggle?.();
-        return;
-      }
-
-      if (!this.gameplayActive) return;
-
-      switch (e.code) {
-        case 'KeyW':
-          this.state.forward = true;
-          break;
-        case 'KeyS':
-          this.state.backward = true;
-          break;
-        case 'KeyA':
-          this.state.left = true;
-          break;
-        case 'KeyD':
-          this.state.right = true;
-          break;
-        case 'ArrowLeft':
-          e.preventDefault();
-          this.state.lookLeft = true;
-          break;
-        case 'ArrowRight':
-          e.preventDefault();
-          this.state.lookRight = true;
-          break;
-        case 'ArrowUp':
-          e.preventDefault();
-          this.state.lookUp = true;
-          break;
-        case 'ArrowDown':
-          e.preventDefault();
-          this.state.lookDown = true;
-          break;
-        case 'Space':
-          e.preventDefault();
-          if (!this.state.jump) this.jumpBuffered = true;
-          this.state.jump = true;
-          break;
-        case 'ControlLeft':
-        case 'ControlRight':
-        case 'KeyC':
-          this.state.crouch = true;
-          break;
-        case 'ShiftLeft':
-        case 'ShiftRight':
-          this.state.walk = true;
-          break;
-        case 'KeyR':
-          if (!e.repeat) this.reloadJustPressed = true;
-          this.state.reload = true;
-          break;
-        case 'KeyF':
-          if (!e.repeat) this.onInspect?.();
-          break;
-        case 'Digit1':
-          this.weaponSlotRequest = 0;
-          break;
-        case 'Digit2':
-          this.weaponSlotRequest = 1;
-          break;
-        case 'Digit3':
-          this.weaponSlotRequest = 2;
-          break;
-        case 'Digit4':
-          this.weaponSlotRequest = 3;
-          break;
-      }
+      this.handleInputDown(e.code, e.repeat, () => e.preventDefault());
     });
 
     window.addEventListener('keyup', (e) => {
-      switch (e.code) {
-        case 'Tab':
-          this.state.scoreboard = false;
-          break;
-        case 'KeyW':
-          this.state.forward = false;
-          break;
-        case 'KeyS':
-          this.state.backward = false;
-          break;
-        case 'KeyA':
-          this.state.left = false;
-          break;
-        case 'KeyD':
-          this.state.right = false;
-          break;
-        case 'ArrowLeft':
-          this.state.lookLeft = false;
-          break;
-        case 'ArrowRight':
-          this.state.lookRight = false;
-          break;
-        case 'ArrowUp':
-          this.state.lookUp = false;
-          break;
-        case 'ArrowDown':
-          this.state.lookDown = false;
-          break;
-        case 'Space':
-          this.state.jump = false;
-          break;
-        case 'ControlLeft':
-        case 'ControlRight':
-        case 'KeyC':
-          this.state.crouch = false;
-          break;
-        case 'ShiftLeft':
-        case 'ShiftRight':
-          this.state.walk = false;
-          break;
-        case 'KeyR':
-          this.state.reload = false;
-          break;
-      }
+      this.handleInputUp(e.code);
     });
 
     window.addEventListener('blur', () => {

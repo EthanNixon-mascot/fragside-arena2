@@ -20,6 +20,7 @@ const CROUCH_HEIGHT = 1.32;
 
 export class PlayerController {
   readonly position = new THREE.Vector3(0, 0, 18.5);
+  readonly prevPosition = new THREE.Vector3(0, 0, 18.5);
   readonly velocity = new THREE.Vector3();
   yaw = 0;
   pitch = 0;
@@ -28,6 +29,7 @@ export class PlayerController {
   crouching = false;
   walking = false;
   eyeHeight = STAND_EYE_HEIGHT;
+  prevEyeHeight = STAND_EYE_HEIGHT;
 
   private footstepDist = 0;
 
@@ -35,12 +37,14 @@ export class PlayerController {
 
   teleport(pos: THREE.Vector3, yawRad: number): void {
     this.position.copy(pos);
+    this.prevPosition.copy(pos);
     this.velocity.set(0, 0, 0);
     this.yaw = yawRad;
     this.pitch = 0;
     this.grounded = true;
     this.crouching = false;
     this.eyeHeight = STAND_EYE_HEIGHT;
+    this.prevEyeHeight = STAND_EYE_HEIGHT;
   }
 
   applyLookDelta(dx: number, dy: number, sensitivity: number, zoomFactor = 1.0): void {
@@ -66,8 +70,18 @@ export class PlayerController {
     return out.set(this.position.x, this.position.y + this.eyeHeight, this.position.z);
   }
 
+  /** Sub-tick interpolated camera eye position for stutter-free 60Hz–500Hz rendering */
+  getInterpolatedEyePosition(alpha: number, out = new THREE.Vector3()): THREE.Vector3 {
+    const t = Math.max(0, Math.min(1, alpha));
+    const ix = this.prevPosition.x + (this.position.x - this.prevPosition.x) * t;
+    const iy = this.prevPosition.y + (this.position.y - this.prevPosition.y) * t;
+    const iz = this.prevPosition.z + (this.position.z - this.prevPosition.z) * t;
+    const ieye = this.prevEyeHeight + (this.eyeHeight - this.prevEyeHeight) * t;
+    return out.set(ix, iy + ieye, iz);
+  }
+
   /**
-   * Fixed 64-tick Source-style movement step.
+   * Fixed 128-tick Source-style movement step.
    * Returns true if a footstep sound should be emitted on this tick.
    */
   step(
@@ -77,6 +91,9 @@ export class PlayerController {
     weaponMaxSpeedUnits: number,
     frozen: boolean,
   ): boolean {
+    this.prevPosition.copy(this.position);
+    this.prevEyeHeight = this.eyeHeight;
+
     this.crouching = input.crouch;
     this.walking = input.walk && !this.crouching;
 

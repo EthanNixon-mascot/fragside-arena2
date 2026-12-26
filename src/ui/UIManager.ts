@@ -1,5 +1,15 @@
 import type { AssetManager } from '../core/AssetManager';
-import type { BotDifficulty, CrosshairStyle, GameMode, GameSettings, GraphicsQuality } from '../core/Settings';
+import {
+  DEFAULT_KEYBINDS,
+  KEYBIND_LABELS,
+  formatBindingCode,
+  type BindableAction,
+  type BotDifficulty,
+  type CrosshairStyle,
+  type GameMode,
+  type GameSettings,
+  type GraphicsQuality,
+} from '../core/Settings';
 import type { Faction, OperatorEntry, OperatorRegistry } from '../characters/OperatorRegistry';
 import { OperatorPreview } from '../characters/OperatorPreview';
 import type { KillFeedItem, MatchStats, RoundPhase } from '../game/MatchManager';
@@ -44,6 +54,7 @@ export interface UICallbacks {
   onCustomModelUploaded: (file: File) => Promise<OperatorEntry>;
   onOpenMenu: () => void;
   onOpenOperators: () => void;
+  onSetKeybindCapture: (capturing: boolean) => void;
 }
 
 export class UIManager {
@@ -102,6 +113,7 @@ export class UIManager {
   private hitmarkerTimer = 0;
   private damageFlashAlpha = 0;
   private lastKillFeedHash = '';
+  private cancelKeybindCapture: (() => void) | null = null;
 
   constructor(
     private readonly assets: AssetManager,
@@ -151,7 +163,7 @@ export class UIManager {
           <div class="hud-action-row">
             <button class="hud-action-btn" id="btn-hud-menu" type="button">☰ MENU [ESC/P]</button>
             <button class="hud-action-btn" id="btn-hud-operators" type="button">[M] OPERATORS</button>
-            <div class="hud-tag" id="hud-fps">64-TICK · -- FPS</div>
+            <div class="hud-tag" id="hud-fps">128-TICK · -- FPS</div>
           </div>
           <div class="hud-tag" id="hud-ctrl-hint">WASD MOVE · LMB FIRE · RMB ALT · [TAB] SCORE</div>
         </div>
@@ -243,7 +255,7 @@ export class UIManager {
           <div class="shell-header">
             <div class="brand-block">
               <h1>FRAGSIDE <span>// ARENA 2</span></h1>
-              <div class="brand-sub">CROSSROADS 1V1 · 64-TICK AIM-FIRST ENGINE · BUILD 1.4</div>
+              <div class="brand-sub">CROSSROADS 1V1 · 128-TICK RAW-INPUT ENGINE · BUILD 1.5</div>
             </div>
             <div class="nav-tabs" id="nav-tabs">
               <button class="nav-tab active" data-tab="deploy">DEPLOY</button>
@@ -375,6 +387,7 @@ export class UIManager {
   }
 
   closeMenu(): void {
+    this.cancelKeybindCapture?.();
     this.menuOpen = false;
     this.menuBackdropEl.classList.add('hidden');
     this.disposePreview();
@@ -388,6 +401,7 @@ export class UIManager {
   }
 
   setActiveTab(tab: MenuTab): void {
+    this.cancelKeybindCapture?.();
     this.activeTab = tab;
     this.disposePreview();
 
@@ -443,23 +457,24 @@ export class UIManager {
         </div>
 
         <div class="briefing-card">
-          <h3>GUNPLAY &amp; CONTROLS</h3>
-          <div class="controls-list">
-            <div class="ctrl-item"><span>Move / Counter-Strafe</span><kbd>W A S D</kbd></div>
-            <div class="ctrl-item"><span>Fire / Spray Control</span><kbd>LMB</kbd></div>
-            <div class="ctrl-item"><span>Suppressor / Scope</span><kbd>RMB</kbd></div>
-            <div class="ctrl-item"><span>Reload</span><kbd>R</kbd></div>
-            <div class="ctrl-item"><span>Silent Walk</span><kbd>SHIFT</kbd></div>
-            <div class="ctrl-item"><span>Crouch (Tight Spread)</span><kbd>CTRL / C</kbd></div>
-            <div class="ctrl-item"><span>Weapons (M4 / AK / AWM / P226)</span><kbd>1 – 4</kbd></div>
-            <div class="ctrl-item"><span>Inspect Weapon</span><kbd>F</kbd></div>
-            <div class="ctrl-item"><span>Operator Selector</span><kbd>M</kbd></div>
-            <div class="ctrl-item"><span>Main Menu / Pause</span><kbd>ESC / P</kbd></div>
-            <div class="ctrl-item"><span>Scoreboard</span><kbd>TAB</kbd></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <h3 style="margin:0;">GUNPLAY &amp; CONTROLS</h3>
+            <button class="btn btn-small" id="btn-goto-controls">CHANGE CONTROLS</button>
           </div>
-          <p style="margin:14px 0 0 0;font-size:12px;color:var(--text-muted);line-height:1.45;">
-            <strong style="color:var(--amber);">AIM OVER RNG:</strong> Stationary and counter-strafed shots (&lt; 52 u/s) are laser-accurate.
-            Every rifle follows a fixed 30-shot CS spray curve—test it on the East Concrete Spray Wall.
+          <div class="controls-list">
+            <div class="ctrl-item"><span>Move / Counter-Strafe</span><kbd>${formatBindingCode(this.settings.keybinds.forward)} ${formatBindingCode(this.settings.keybinds.left)} ${formatBindingCode(this.settings.keybinds.backward)} ${formatBindingCode(this.settings.keybinds.right)}</kbd></div>
+            <div class="ctrl-item"><span>Fire / Spray Control</span><kbd>${formatBindingCode(this.settings.keybinds.fire)}</kbd></div>
+            <div class="ctrl-item"><span>Suppressor / Scope</span><kbd>${formatBindingCode(this.settings.keybinds.altFire)}</kbd></div>
+            <div class="ctrl-item"><span>Reload</span><kbd>${formatBindingCode(this.settings.keybinds.reload)}</kbd></div>
+            <div class="ctrl-item"><span>Silent Walk</span><kbd>${formatBindingCode(this.settings.keybinds.walk)}</kbd></div>
+            <div class="ctrl-item"><span>Crouch (Tight Spread)</span><kbd>${formatBindingCode(this.settings.keybinds.crouch)}</kbd></div>
+            <div class="ctrl-item"><span>Jump</span><kbd>${formatBindingCode(this.settings.keybinds.jump)}</kbd></div>
+            <div class="ctrl-item"><span>Weapons (M4 / AK / AWM / P226)</span><kbd>${formatBindingCode(this.settings.keybinds.slot1)}–${formatBindingCode(this.settings.keybinds.slot4)}</kbd></div>
+            <div class="ctrl-item"><span>Inspect / Operators</span><kbd>${formatBindingCode(this.settings.keybinds.inspect)} / ${formatBindingCode(this.settings.keybinds.operators)}</kbd></div>
+            <div class="ctrl-item"><span>Main Menu / Scoreboard</span><kbd>ESC / ${formatBindingCode(this.settings.keybinds.menu)} · ${formatBindingCode(this.settings.keybinds.scoreboard)}</kbd></div>
+          </div>
+          <p style="margin:12px 0 0 0;font-size:12px;color:var(--text-muted);line-height:1.45;">
+            <strong style="color:var(--amber);">128-TICK RAW INPUT:</strong> Per-frame mouse aiming + sub-tick interpolation for ultra-smooth high-Hz monitors.
           </p>
         </div>
       </div>
@@ -484,6 +499,10 @@ export class UIManager {
 
     document.getElementById('btn-goto-operators')?.addEventListener('click', () => {
       this.setActiveTab('operators');
+    });
+
+    document.getElementById('btn-goto-controls')?.addEventListener('click', () => {
+      this.setActiveTab('settings');
     });
   }
 
@@ -677,9 +696,9 @@ export class UIManager {
           <div class="setting-row">
             <label>Graphics Preset</label>
             <select id="set-gfx">
-              <option value="high" ${s.graphicsQuality === 'high' ? 'selected' : ''}>High (2048 Shadows + Native DPR)</option>
-              <option value="medium" ${s.graphicsQuality === 'medium' ? 'selected' : ''}>Medium (1024 Shadows)</option>
-              <option value="low" ${s.graphicsQuality === 'low' ? 'selected' : ''}>Low (Max Competitive FPS)</option>
+              <option value="high" ${s.graphicsQuality === 'high' ? 'selected' : ''}>High (1536 Shadows · 1.5× DPR)</option>
+              <option value="medium" ${s.graphicsQuality === 'medium' ? 'selected' : ''}>Medium (1024 Shadows · Max Smoothness)</option>
+              <option value="low" ${s.graphicsQuality === 'low' ? 'selected' : ''}>Low (512 Shadows · Max Competitive FPS)</option>
             </select>
           </div>
           <div class="setting-row">
@@ -698,6 +717,25 @@ export class UIManager {
             <label>Show FPS Telemetry</label>
             <input type="checkbox" id="set-fps" ${s.showFps ? 'checked' : ''} />
           </div>
+        </div>
+      </div>
+
+      <div class="briefing-card keybinds-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:12px;">
+          <h3 style="margin:0;">CONTROLS &amp; KEYBINDS <span style="color:var(--text-muted);font-weight:400;font-size:12px;">(CLICK ANY ACTION, THEN PRESS KEY OR MOUSE BUTTON · ESC CANCELS)</span></h3>
+          <button class="btn btn-small" id="btn-reset-keybinds" type="button">RESET DEFAULTS</button>
+        </div>
+        <div class="keybinds-grid">
+          ${KEYBIND_LABELS.map(
+            ({ action, label }) => `
+              <div class="keybind-row">
+                <span class="keybind-label">${label}</span>
+                <button class="keybind-btn" type="button" data-action="${action}">
+                  ${formatBindingCode(s.keybinds[action])}
+                </button>
+              </div>
+            `,
+          ).join('')}
         </div>
       </div>
     `;
@@ -744,6 +782,72 @@ export class UIManager {
     });
     bind('set-fps', (el) => {
       this.settings.showFps = (el as HTMLInputElement).checked;
+    });
+
+    // Interactive click-to-rebind handlers (supports keyboard keys + mouse buttons LMB/RMB/MMB/M4/M5)
+    container.querySelectorAll<HTMLButtonElement>('.keybind-btn').forEach((btn) => {
+      btn.addEventListener('click', (clickEvt) => {
+        clickEvt.stopPropagation();
+        const action = btn.dataset.action as BindableAction;
+        this.cancelKeybindCapture?.();
+
+        btn.classList.add('listening');
+        btn.textContent = 'PRESS KEY...';
+        this.cbs.onSetKeybindCapture(true);
+
+        const finish = (newCode?: string) => {
+          window.removeEventListener('keydown', onKey, true);
+          window.removeEventListener('mousedown', onMouse, true);
+          window.removeEventListener('contextmenu', onCtx, true);
+          this.cancelKeybindCapture = null;
+          this.cbs.onSetKeybindCapture(false);
+          btn.classList.remove('listening');
+
+          if (newCode) {
+            this.settings.keybinds[action] = newCode;
+            this.cbs.onSettingsChanged(this.settings);
+          }
+          btn.textContent = formatBindingCode(this.settings.keybinds[action]);
+        };
+
+        const onKey = (e: KeyboardEvent) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.code === 'Escape') {
+            finish();
+            return;
+          }
+          finish(e.code);
+        };
+
+        const onMouse = (e: MouseEvent) => {
+          e.preventDefault();
+          e.stopPropagation();
+          finish(`Mouse${e.button}`);
+        };
+
+        const onCtx = (e: MouseEvent) => {
+          e.preventDefault();
+          e.stopPropagation();
+        };
+
+        this.cancelKeybindCapture = () => finish();
+
+        // Defer listener registration by 1 tick so the opening click itself isn't captured as Mouse0
+        window.setTimeout(() => {
+          if (!this.cancelKeybindCapture) return;
+          window.addEventListener('keydown', onKey, true);
+          window.addEventListener('mousedown', onMouse, true);
+          window.addEventListener('contextmenu', onCtx, true);
+        }, 0);
+      });
+    });
+
+    document.getElementById('btn-reset-keybinds')?.addEventListener('click', () => {
+      this.cancelKeybindCapture?.();
+      this.settings.keybinds = { ...DEFAULT_KEYBINDS };
+      this.cbs.onSettingsChanged(this.settings);
+      this.renderSettingsTab(container);
     });
   }
 
@@ -824,7 +928,7 @@ export class UIManager {
     }
 
     this.elFps.classList.toggle('hidden', !this.settings.showFps);
-    this.elFps.textContent = `64-TICK · ${snap.fps} FPS`;
+    this.elFps.textContent = `128-TICK · ${snap.fps} FPS`;
     const ctrlHint = document.getElementById('hud-ctrl-hint');
     if (ctrlHint) {
       if (snap.pointerLocked) {
